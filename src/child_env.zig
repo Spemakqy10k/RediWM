@@ -73,8 +73,15 @@ pub fn apply(map: *Map, spec: Spec) !void {
             _ = map.swapRemove("GTK_IM_MODULE");
         },
     }
-    if (spec.wayland_display) |value| try map.put("WAYLAND_DISPLAY", value);
-    if (spec.ipc_socket) |value| try map.put("REDIWM_SOCKET", value);
+    // An empty display or socket name is "unset", not a value: libwayland rejects the empty
+    // string and a client cannot tell it apart from a stale variable. Removing the variable is
+    // the same treatment `x11_display` already gives "".
+    if (spec.wayland_display) |value| {
+        if (value.len == 0) _ = map.swapRemove("WAYLAND_DISPLAY") else try map.put("WAYLAND_DISPLAY", value);
+    }
+    if (spec.ipc_socket) |value| {
+        if (value.len == 0) _ = map.swapRemove("REDIWM_SOCKET") else try map.put("REDIWM_SOCKET", value);
+    }
     if (spec.cursor_path) |value| try map.put("XCURSOR_PATH", value);
     if (spec.cursor_theme) |theme| {
         try map.put("XCURSOR_THEME", theme);
@@ -273,4 +280,26 @@ test "app colors override inherited theming only after explicit opt in" {
     try std.testing.expectEqualStrings("qt5ct", map.get("QT_QPA_PLATFORMTHEME").?);
     try std.testing.expectEqualStrings("qt6ct", map.get("QT_QPA_PLATFORMTHEME_QT6").?);
     try std.testing.expectEqualStrings("", map.get("QT_STYLE_OVERRIDE").?);
+}
+
+test "empty display and socket names are removed, not published" {
+    var map = Map.init(std.testing.allocator);
+    defer map.deinit();
+    try map.put("WAYLAND_DISPLAY", "wayland-0");
+    try map.put("REDIWM_SOCKET", "/run/user/1000/rediwm-0.sock");
+
+    try apply(&map, .{ .wayland_display = "", .ipc_socket = "" });
+
+    try std.testing.expect(map.get("WAYLAND_DISPLAY") == null);
+    try std.testing.expect(map.get("REDIWM_SOCKET") == null);
+}
+
+test "non-empty display and socket names are published" {
+    var map = Map.init(std.testing.allocator);
+    defer map.deinit();
+
+    try apply(&map, .{ .wayland_display = "wayland-1", .ipc_socket = "/run/user/1000/rediwm-1.sock" });
+
+    try std.testing.expectEqualStrings("wayland-1", map.get("WAYLAND_DISPLAY").?);
+    try std.testing.expectEqualStrings("/run/user/1000/rediwm-1.sock", map.get("REDIWM_SOCKET").?);
 }
