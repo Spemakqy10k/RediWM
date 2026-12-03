@@ -78,8 +78,13 @@ pub fn apply(map: *Map, spec: Spec) !void {
     if (spec.cursor_path) |value| try map.put("XCURSOR_PATH", value);
     if (spec.cursor_theme) |theme| {
         try map.put("XCURSOR_THEME", theme);
-        var buf: [16]u8 = undefined;
-        try map.put("XCURSOR_SIZE", try std.fmt.bufPrint(&buf, "{d}", .{spec.cursor_size}));
+        // Size 0 is "unset", not "zero pixels". Writing "0" makes Xcursor reject the value and
+        // fall back to an arbitrary default, so the cursor jumps size on apps that read it.
+        // Leaving the variable untouched keeps whatever the host configured.
+        if (spec.cursor_size > 0) {
+            var buf: [16]u8 = undefined;
+            try map.put("XCURSOR_SIZE", try std.fmt.bufPrint(&buf, "{d}", .{spec.cursor_size}));
+        }
     }
     if (spec.activation_token) |tok| {
         try map.put("XDG_ACTIVATION_TOKEN", tok);
@@ -273,4 +278,25 @@ test "app colors override inherited theming only after explicit opt in" {
     try std.testing.expectEqualStrings("qt5ct", map.get("QT_QPA_PLATFORMTHEME").?);
     try std.testing.expectEqualStrings("qt6ct", map.get("QT_QPA_PLATFORMTHEME_QT6").?);
     try std.testing.expectEqualStrings("", map.get("QT_STYLE_OVERRIDE").?);
+}
+
+test "cursor size zero keeps the inherited size instead of writing zero" {
+    var map = Map.init(std.testing.allocator);
+    defer map.deinit();
+    try map.put("XCURSOR_SIZE", "24");
+
+    try apply(&map, .{ .cursor_theme = "Adwaita", .cursor_size = 0 });
+
+    try std.testing.expectEqualStrings("Adwaita", map.get("XCURSOR_THEME").?);
+    try std.testing.expectEqualStrings("24", map.get("XCURSOR_SIZE").?);
+}
+
+test "cursor size above zero overwrites the inherited size" {
+    var map = Map.init(std.testing.allocator);
+    defer map.deinit();
+    try map.put("XCURSOR_SIZE", "24");
+
+    try apply(&map, .{ .cursor_theme = "Adwaita", .cursor_size = 32 });
+
+    try std.testing.expectEqualStrings("32", map.get("XCURSOR_SIZE").?);
 }
